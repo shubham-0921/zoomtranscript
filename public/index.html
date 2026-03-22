@@ -1,0 +1,447 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Zoom Live Transcripts</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #0f0f0f;
+      color: #e8e8e8;
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    header {
+      padding: 16px 24px;
+      background: #1a1a1a;
+      border-bottom: 1px solid #2a2a2a;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    header h1 { font-size: 18px; font-weight: 600; color: #fff; }
+
+    #status-dot {
+      width: 10px; height: 10px;
+      border-radius: 50%;
+      background: #555;
+      flex-shrink: 0;
+    }
+    #status-dot.connected { background: #22c55e; }
+    #status-dot.joining   { background: #f59e0b; animation: pulse 1s infinite; }
+    #status-dot.live      { background: #ef4444; animation: pulse 1s infinite; }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.4; }
+    }
+
+    #status-label { font-size: 13px; color: #888; margin-right: auto; }
+
+    .main {
+      display: flex;
+      flex: 1;
+      overflow: hidden;
+    }
+
+    /* --- Left panel: controls --- */
+    .controls {
+      width: 320px;
+      flex-shrink: 0;
+      background: #1a1a1a;
+      border-right: 1px solid #2a2a2a;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      overflow-y: auto;
+    }
+
+    label { font-size: 12px; color: #888; display: block; margin-bottom: 6px; }
+
+    input[type="text"] {
+      width: 100%;
+      background: #0f0f0f;
+      border: 1px solid #333;
+      border-radius: 6px;
+      color: #e8e8e8;
+      padding: 9px 12px;
+      font-size: 14px;
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: #555; }
+
+    button {
+      width: 100%;
+      padding: 10px;
+      border: none;
+      border-radius: 6px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: opacity 0.15s;
+    }
+    button:disabled { opacity: 0.4; cursor: not-allowed; }
+
+    #start-btn { background: #2563eb; color: #fff; }
+    #start-btn:hover:not(:disabled) { background: #1d4ed8; }
+
+    #stop-btn { background: #dc2626; color: #fff; }
+    #stop-btn:hover:not(:disabled) { background: #b91c1c; }
+
+    #clear-btn { background: #333; color: #ccc; }
+    #clear-btn:hover:not(:disabled) { background: #444; }
+
+    .bot-info {
+      background: #111;
+      border: 1px solid #2a2a2a;
+      border-radius: 6px;
+      padding: 12px;
+      font-size: 12px;
+      color: #666;
+      display: none;
+    }
+    .bot-info.visible { display: block; }
+    .bot-info strong { color: #aaa; }
+
+    /* --- Right panel: transcript --- */
+    .transcript-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .transcript-toolbar {
+      padding: 12px 20px;
+      background: #141414;
+      border-bottom: 1px solid #2a2a2a;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .transcript-toolbar span { font-size: 13px; color: #666; margin-right: auto; }
+
+    #auto-scroll-toggle {
+      width: auto;
+      padding: 6px 12px;
+      background: #222;
+      color: #888;
+      font-size: 12px;
+    }
+    #auto-scroll-toggle.active { background: #1e3a5f; color: #60a5fa; }
+
+    #transcript {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .empty-state {
+      margin: auto;
+      text-align: center;
+      color: #444;
+    }
+    .empty-state p { margin-top: 8px; font-size: 14px; }
+
+    .utterance {
+      display: flex;
+      gap: 12px;
+      max-width: 900px;
+    }
+
+    .avatar {
+      width: 32px; height: 32px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+      flex-shrink: 0;
+      color: #fff;
+    }
+
+    .utterance-body { flex: 1; }
+
+    .utterance-header {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .speaker-name { font-weight: 600; font-size: 14px; }
+    .timestamp    { font-size: 11px; color: #555; }
+
+    .utterance-text {
+      font-size: 15px;
+      line-height: 1.6;
+      color: #d1d5db;
+    }
+
+    .utterance.partial .utterance-text { color: #6b7280; font-style: italic; }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: transparent; }
+    ::-webkit-scrollbar-thumb { background: #333; border-radius: 3px; }
+  </style>
+</head>
+<body>
+
+<header>
+  <div id="status-dot"></div>
+  <h1>Zoom Live Transcripts</h1>
+  <span id="status-label">Connecting…</span>
+</header>
+
+<div class="main">
+  <div class="controls">
+    <div>
+      <label for="meeting-url">Zoom Meeting URL</label>
+      <input type="text" id="meeting-url" placeholder="https://zoom.us/j/123456789" />
+    </div>
+    <div>
+      <label for="bot-name">Bot Name</label>
+      <input type="text" id="bot-name" value="Transcript Bot" />
+    </div>
+
+    <button id="start-btn">Join Meeting</button>
+    <button id="stop-btn" disabled>Remove Bot</button>
+    <button id="clear-btn">Clear Transcript</button>
+
+    <div class="bot-info" id="bot-info">
+      <div><strong>Bot ID:</strong> <span id="bot-id-display"></span></div>
+      <div style="margin-top:6px"><strong>Status:</strong> <span id="bot-status-display">joining…</span></div>
+    </div>
+  </div>
+
+  <div class="transcript-panel">
+    <div class="transcript-toolbar">
+      <span id="line-count">0 utterances</span>
+      <button id="auto-scroll-toggle" class="active">Auto-scroll ON</button>
+    </div>
+    <div id="transcript">
+      <div class="empty-state" id="empty-state">
+        <svg width="48" height="48" fill="none" stroke="#333" stroke-width="1.5" viewBox="0 0 24 24">
+          <path d="M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z"/>
+          <path d="M12 14v-4M12 10V9"/>
+        </svg>
+        <p>Paste a Zoom URL and click "Join Meeting"</p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  const statusDot   = document.getElementById("status-dot");
+  const statusLabel = document.getElementById("status-label");
+  const startBtn    = document.getElementById("start-btn");
+  const stopBtn     = document.getElementById("stop-btn");
+  const clearBtn    = document.getElementById("clear-btn");
+  const transcript  = document.getElementById("transcript");
+  const emptyState  = document.getElementById("empty-state");
+  const lineCount   = document.getElementById("line-count");
+  const botInfo     = document.getElementById("bot-info");
+  const botIdDisp   = document.getElementById("bot-id-display");
+  const botStatus   = document.getElementById("bot-status-display");
+  const autoScrollBtn = document.getElementById("auto-scroll-toggle");
+
+  let currentBotId = null;
+  let autoScroll = true;
+  let utteranceCount = 0;
+
+  // Speaker → color mapping
+  const speakerColors = {};
+  const COLORS = ["#3b82f6","#8b5cf6","#ec4899","#f59e0b","#10b981","#f97316","#06b6d4"];
+  function colorFor(name) {
+    if (!speakerColors[name]) {
+      speakerColors[name] = COLORS[Object.keys(speakerColors).length % COLORS.length];
+    }
+    return speakerColors[name];
+  }
+
+  // --- WebSocket to server ---
+  let ws;
+  function connectWS() {
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/ws/client`);
+
+    ws.onopen = () => {
+      statusDot.className = "connected";
+      statusLabel.textContent = "Connected – waiting for bot";
+      console.log("[ws] connected to server");
+    };
+
+    ws.onmessage = (e) => {
+      const msg = JSON.parse(e.data);
+      console.log("[ws] message:", msg);
+      handleMessage(msg);
+    };
+
+    ws.onclose = () => {
+      statusDot.className = "";
+      statusLabel.textContent = "Disconnected – retrying…";
+      console.log("[ws] disconnected, retrying...");
+      setTimeout(connectWS, 2000);
+    };
+  }
+
+  function handleMessage(msg) {
+    if (msg.type === "transcript") {
+      appendUtterance(msg);
+    } else if (msg.type === "bot_created") {
+      currentBotId = msg.botId;
+      botIdDisp.textContent = msg.botId.slice(0, 8) + "…";
+      botInfo.classList.add("visible");
+      botStatus.textContent = "joining…";
+      statusDot.className = "joining";
+      statusLabel.textContent = "Bot joining meeting…";
+      startBtn.disabled = true;
+      stopBtn.disabled = false;
+    } else if (msg.type === "bot_stopped") {
+      statusDot.className = "connected";
+      statusLabel.textContent = "Bot removed";
+      botStatus.textContent = "stopped";
+      startBtn.disabled = false;
+      stopBtn.disabled = true;
+      currentBotId = null;
+    } else if (msg.type === "event") {
+      const code = msg.event?.data?.status?.code;
+      if (code) {
+        botStatus.textContent = code.replace(/_/g, " ");
+        if (code === "in_call_recording") {
+          statusDot.className = "live";
+          statusLabel.textContent = "LIVE – transcribing";
+        } else if (code === "call_ended" || code === "done") {
+          statusDot.className = "connected";
+          statusLabel.textContent = "Call ended";
+          startBtn.disabled = false;
+          stopBtn.disabled = true;
+          currentBotId = null;
+        }
+      }
+    }
+  }
+
+  function appendUtterance(msg) {
+    emptyState.style.display = "none";
+
+    // Partial transcripts: update or create a partial element for this speaker
+    const partialId = `partial-${msg.speaker.replace(/\s+/g, "-")}`;
+
+    if (!msg.isFinal) {
+      let partial = document.getElementById(partialId);
+      if (!partial) {
+        partial = createUtteranceEl(msg, partialId);
+        transcript.appendChild(partial);
+        utteranceCount++;
+      } else {
+        partial.querySelector(".utterance-text").textContent = msg.text;
+      }
+    } else {
+      // Remove the partial for this speaker if it exists
+      const existing = document.getElementById(partialId);
+      if (existing) existing.remove();
+
+      const el = createUtteranceEl(msg);
+      transcript.appendChild(el);
+      utteranceCount++;
+    }
+
+    lineCount.textContent = `${utteranceCount} utterance${utteranceCount !== 1 ? "s" : ""}`;
+
+    if (autoScroll) {
+      transcript.scrollTop = transcript.scrollHeight;
+    }
+  }
+
+  function createUtteranceEl(msg, id) {
+    const color = colorFor(msg.speaker);
+    const initials = msg.speaker.split(" ").map(w => w[0]).join("").slice(0, 2).toUpperCase();
+    const time = new Date(msg.timestamp).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
+
+    const div = document.createElement("div");
+    div.className = `utterance${msg.isFinal === false ? " partial" : ""}`;
+    if (id) div.id = id;
+
+    div.innerHTML = `
+      <div class="avatar" style="background:${color}">${initials}</div>
+      <div class="utterance-body">
+        <div class="utterance-header">
+          <span class="speaker-name" style="color:${color}">${msg.speaker}</span>
+          <span class="timestamp">${time}</span>
+        </div>
+        <div class="utterance-text">${msg.text}</div>
+      </div>
+    `;
+    return div;
+  }
+
+  // --- Controls ---
+  startBtn.addEventListener("click", async () => {
+    const meetingUrl = document.getElementById("meeting-url").value.trim();
+    const botName    = document.getElementById("bot-name").value.trim();
+
+    if (!meetingUrl) {
+      alert("Please enter a Zoom meeting URL");
+      return;
+    }
+
+    startBtn.disabled = true;
+    startBtn.textContent = "Starting…";
+
+    try {
+      const res = await fetch("/api/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ meetingUrl, botName }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        alert("Error: " + JSON.stringify(data.error));
+        startBtn.disabled = false;
+      }
+    } catch (err) {
+      alert("Request failed: " + err.message);
+      startBtn.disabled = false;
+    } finally {
+      startBtn.textContent = "Join Meeting";
+    }
+  });
+
+  stopBtn.addEventListener("click", async () => {
+    if (!currentBotId) return;
+    stopBtn.disabled = true;
+    await fetch(`/api/stop/${currentBotId}`, { method: "POST" });
+  });
+
+  clearBtn.addEventListener("click", () => {
+    transcript.innerHTML = "";
+    transcript.appendChild(emptyState);
+    emptyState.style.display = "";
+    utteranceCount = 0;
+    lineCount.textContent = "0 utterances";
+  });
+
+  autoScrollBtn.addEventListener("click", () => {
+    autoScroll = !autoScroll;
+    autoScrollBtn.textContent = `Auto-scroll ${autoScroll ? "ON" : "OFF"}`;
+    autoScrollBtn.classList.toggle("active", autoScroll);
+  });
+
+  connectWS();
+</script>
+</body>
+</html>
